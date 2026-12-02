@@ -2,6 +2,16 @@ import nodemailer from 'nodemailer';
 import type { Transporter } from 'nodemailer';
 import https from 'https';
 
+/** Escape user-controlled text before inserting it into HTML email bodies. */
+function escapeHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export interface EmailOptions {
   to: string | string[];
   subject: string;
@@ -181,7 +191,7 @@ export class EmailService {
             WALLET RECHARGE CONFIRMED
           </div>
 
-          <h2 style="font-size: 18px; color: #0f172a; margin: 0 0 12px 0;">Hello ${userName || 'Valued Developer'},</h2>
+          <h2 style="font-size: 18px; color: #0f172a; margin: 0 0 12px 0;">Hello ${escapeHtml(userName || 'Valued Developer')},</h2>
           <p style="font-size: 14px; color: #475569; line-height: 1.6; margin: 0 0 24px 0;">
             A wallet recharge of <strong>&#8377;${creditAmount.toFixed(2)}</strong> has been credited to your floating balance via ${sourceLabel}.
           </p>
@@ -262,18 +272,18 @@ export class EmailService {
 
           <h2 style="font-size: 18px; color: #0f172a; margin: 0 0 12px 0;">New Support Request Received</h2>
           <p style="font-size: 14px; color: #475569; line-height: 1.6; margin: 0 0 20px 0;">
-            A new inquiry/complaint has been raised by <strong>${userName || 'Developer'}</strong> (<code>${userEmail}</code>).
+            A new inquiry/complaint has been raised by <strong>${escapeHtml(userName || 'Developer')}</strong> (<code>${escapeHtml(userEmail)}</code>).
           </p>
 
           <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 18px; margin-bottom: 24px;">
             <div style="font-size: 12px; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 6px;">Subject</div>
-            <div style="font-size: 15px; font-weight: 700; color: #0f172a; margin-bottom: 14px;">${subject}</div>
+            <div style="font-size: 15px; font-weight: 700; color: #0f172a; margin-bottom: 14px;">${escapeHtml(subject)}</div>
 
             <div style="font-size: 12px; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 6px;">Category &amp; Priority</div>
-            <div style="font-size: 13px; color: #334155; margin-bottom: 14px;">Category: <strong>${category}</strong> | Priority: <strong>${priority}</strong></div>
+            <div style="font-size: 13px; color: #334155; margin-bottom: 14px;">Category: <strong>${escapeHtml(category)}</strong> | Priority: <strong>${priority}</strong></div>
 
             <div style="font-size: 12px; font-weight: 700; color: #64748b; text-transform: uppercase; margin-bottom: 6px;">Message Content</div>
-            <div style="font-size: 13px; color: #1e293b; line-height: 1.6; white-space: pre-wrap; background-color: #ffffff; padding: 12px; border-radius: 6px; border: 1px solid #e2e8f0;">${message}</div>
+            <div style="font-size: 13px; color: #1e293b; line-height: 1.6; white-space: pre-wrap; background-color: #ffffff; padding: 12px; border-radius: 6px; border: 1px solid #e2e8f0;">${escapeHtml(message)}</div>
           </div>
 
           <div style="text-align: center; margin-top: 24px;">
@@ -316,8 +326,8 @@ export class EmailService {
         <div style="padding: 32px;">
           <h2 style="font-size: 18px; color: #0f172a; margin: 0 0 12px 0;">Password Reset Request</h2>
           <p style="font-size: 14px; color: #475569; line-height: 1.6; margin: 0 0 20px 0;">
-            Hello ${userName || 'Valued User'},<br />
-            We received a request to reset the password for your TurfsyOTPs developer account associated with <strong>${userEmail}</strong>.
+            Hello ${escapeHtml(userName || 'Valued User')},<br />
+            We received a request to reset the password for your TurfsyOTPs developer account associated with <strong>${escapeHtml(userEmail)}</strong>.
           </p>
 
           <p style="font-size: 14px; color: #475569; line-height: 1.6; margin: 0 0 24px 0;">
@@ -371,8 +381,8 @@ export class EmailService {
         <div style="padding: 32px;">
           <h2 style="font-size: 18px; color: #0f172a; margin: 0 0 12px 0;">Developer Account Suspended</h2>
           <p style="font-size: 14px; color: #475569; line-height: 1.6; margin: 0 0 20px 0;">
-            Hello ${userName || 'Developer'},<br />
-            This is an official notification that your TurfsyOTPs developer account associated with <strong>${userEmail}</strong> has been suspended.
+            Hello ${escapeHtml(userName || 'Developer')},<br />
+            This is an official notification that your TurfsyOTPs developer account associated with <strong>${escapeHtml(userEmail)}</strong> has been suspended.
             ${triggeredByLogin ? '<br /><span style="color: #b91c1c; font-size: 13px; font-weight: 600;">A credential verification was performed on this suspended account.</span>' : ''}
           </p>
 
@@ -381,7 +391,7 @@ export class EmailService {
               Reason for Suspension
             </div>
             <div style="font-size: 14px; color: #7f1d1d; font-weight: 600; line-height: 1.5;">
-              ${reason || 'Violation of Platform Terms of Service / Administrative compliance review'}
+              ${escapeHtml(reason || 'Violation of Platform Terms of Service / Administrative compliance review')}
             </div>
           </div>
 
@@ -525,14 +535,14 @@ export class EmailService {
             INVITATION APPROVED
           </div>
 
-          <h2 style="font-size: 18px; color: #0f172a; margin: 0 0 12px 0;">Welcome, ${userName || 'Developer'}</h2>
+          <h2 style="font-size: 18px; color: #0f172a; margin: 0 0 12px 0;">Welcome, ${escapeHtml(userName || 'Developer')}</h2>
           <p style="font-size: 14px; color: #475569; line-height: 1.6; margin: 0 0 20px 0;">
             Your application for developer access to TurfsyOTPs has been reviewed and approved by platform administrators.
           </p>
 
           <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 18px 20px; margin-bottom: 28px;">
             <p style="margin: 0 0 8px 0; font-size: 13px; color: #64748b;">
-              Approved Email: <strong style="color: #0f172a;">${userEmail}</strong>
+              Approved Email: <strong style="color: #0f172a;">${escapeHtml(userEmail)}</strong>
             </p>
             <p style="margin: 0; font-size: 13px; color: #64748b;">
               Invitation Valid Until: <strong style="color: #0f172a;">${expiryDateStr}</strong>
@@ -582,7 +592,7 @@ export class EmailService {
         </div>
         
         <div style="padding: 36px 32px;">
-          <h2 style="font-size: 18px; color: #0f172a; margin: 0 0 12px 0;">Hello ${userName || 'Developer'},</h2>
+          <h2 style="font-size: 18px; color: #0f172a; margin: 0 0 12px 0;">Hello ${escapeHtml(userName || 'Developer')},</h2>
           <p style="font-size: 14px; color: #475569; line-height: 1.6; margin: 0 0 20px 0;">
             Thank you for your interest in TurfsyOTPs. Due to platform capacity and routing limits during our current onboarding phase, we are unable to approve your application at this time.
           </p>

@@ -8,11 +8,15 @@ import { AuthRequest } from '../middlewares/authMiddleware';
 import { EmailService } from '../services/emailService';
 
 const registerSchema = z.object({
-  fullName: z.string().min(2, 'Full name must be at least 2 characters'),
-  email: z.string().email('Valid email address required'),
-  password: z.string().min(8, 'Password must be at least 8 characters'),
-  companyName: z.string().optional(),
+  fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(100, 'Full name is too long'),
+  email: z.string().email('Valid email address required').max(254),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(128),
+  companyName: z.string().max(150, 'Company name is too long').optional(),
+  inviteToken: z.string().max(200).optional(),
 });
+
+// Used to keep login timing identical whether or not the email exists (prevents user enumeration).
+const DUMMY_BCRYPT_HASH = bcrypt.hashSync('timing-equalizer-not-a-real-password', 12);
 
 const loginSchema = z.object({
   email: z.string().email('Valid email address required'),
@@ -40,7 +44,8 @@ export class AuthController {
         return;
       }
 
-      const { fullName, email, password, companyName } = parsed.data;
+      const { fullName, email, password, companyName, inviteToken } = parsed.data;
+      let inviteRequestId: string | null = null;
 
       // Check registration mode
       const regModeRes = await pool.query(
@@ -58,19 +63,27 @@ export class AuthController {
       }
 
       if (regMode === 'invite_only') {
-        // Allow registration only if this email has an approved invite request
-        const approvedCheck = await pool.query(
-          "SELECT id FROM invite_requests WHERE email = $1 AND status = 'approved' LIMIT 1",
-          [email.toLowerCase()]
-        );
-        if (!approvedCheck.rowCount || approvedCheck.rowCount === 0) {
+        // Require the secret invite token from the activation email, bound to this exact email,
+        // approved, unclaimed and unexpired. Knowing an approved email alone is not enough.
+        const approvedCheck = inviteToken
+          ? await pool.query(
+              `SELECT id FROM invite_requests
+               WHERE invite_token = $1 AND email = $2 AND status = 'approved'
+                 AND claimed_at IS NULL
+                 AND (token_expires_at IS NULL OR token_expires_at > NOW())
+               LIMIT 1`,
+              [inviteToken.trim(), email.toLowerCase()]
+            )
+          : null;
+        if (!approvedCheck || !approvedCheck.rowCount) {
           res.status(403).json({
             success: false,
-            message: 'Registration is currently invite-only. Submit a request for access.',
+            message: 'Registration is currently invite-only. Please use the activation link from your invitation email, or submit a request for access.',
             registrationMode: 'invite_only',
           });
           return;
         }
+        inviteRequestId = approvedCheck.rows[0].id;
       }
 
       // Check existing email
@@ -111,11 +124,23 @@ export class AuthController {
           VALUES ($1, 0.0000, 'INR', $2, $3, 0.0000)
         `, [newUser.id, initialOtpRate, initialTierId]);
 
-        await client.query(`
-          UPDATE invite_requests
-          SET claimed_at = NOW()
-          WHERE email = $1 AND status = 'approved' AND claimed_at IS NULL
-        `, [email.toLowerCase()]);
+        if (inviteRequestId) {
+          // Claim atomically: if two signups race with the same invite, only one succeeds.
+          const claim = await client.query(`
+            UPDATE invite_requests
+            SET claimed_at = NOW()
+            WHERE id = $1 AND claimed_at IS NULL
+          `, [inviteRequestId]);
+          if (!claim.rowCount) {
+            throw Object.assign(new Error('Invite already claimed'), { code: 'INVITE_CLAIMED' });
+          }
+        } else {
+          await client.query(`
+            UPDATE invite_requests
+            SET claimed_at = NOW()
+            WHERE email = $1 AND status = 'approved' AND claimed_at IS NULL
+          `, [email.toLowerCase()]);
+        }
 
         await client.query('COMMIT');
 
@@ -148,6 +173,10 @@ export class AuthController {
         client.release();
       }
     } catch (err: any) {
+      if (err?.code === 'INVITE_CLAIMED') {
+        res.status(410).json({ success: false, message: 'This invitation has already been used to create an account. Please sign in.' });
+        return;
+      }
       console.error('[AUTH] Register error:', err.message);
       res.status(500).json({ success: false, message: 'Failed to create account.' });
     }
@@ -173,6 +202,8 @@ export class AuthController {
       `, [email.toLowerCase()]);
 
       if (userRes.rowCount === 0) {
+        // Spend the same bcrypt time as a real check so response timing doesn't reveal unknown emails.
+        await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
         res.status(401).json({
           success: false,
           message: 'Invalid email or password credentials.'
@@ -316,9 +347,10 @@ export class AuthController {
       const user = userRes.rows[0];
 
       if (user.status !== 'active') {
-        res.status(403).json({
-          success: false,
-          message: 'Account is suspended. Please contact support.'
+        // Same generic response as unknown emails (no account-state enumeration); no reset email sent.
+        res.json({
+          success: true,
+          message: 'If an account exists with this email address, a password reset link has been dispatched.'
         });
         return;
       }
@@ -537,8 +569,20 @@ export class AuthController {
     try {
       const { fullName, email, company, reason } = req.body;
 
-      if (!fullName || !email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      if (
+        typeof fullName !== 'string' || typeof email !== 'string' ||
+        !fullName.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+      ) {
         res.status(400).json({ success: false, message: 'Full name and valid email are required.' });
+        return;
+      }
+
+      if (
+        fullName.length > 100 || email.length > 254 ||
+        (company !== undefined && company !== null && (typeof company !== 'string' || company.length > 150)) ||
+        (reason !== undefined && reason !== null && (typeof reason !== 'string' || reason.length > 2000))
+      ) {
+        res.status(400).json({ success: false, message: 'One or more fields are too long or invalid.' });
         return;
       }
 

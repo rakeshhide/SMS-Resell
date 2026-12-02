@@ -2,6 +2,8 @@ import { Response } from 'express';
 import { AuthRequest } from '../middlewares/authMiddleware';
 import { SupportService } from '../services/supportService';
 
+const MAX_MESSAGE_LENGTH = 5000;
+
 export class SupportController {
   /**
    * POST /api/v1/support/tickets
@@ -23,6 +25,16 @@ export class SupportController {
 
       if (!message || typeof message !== 'string' || message.trim().length === 0) {
         res.status(400).json({ success: false, message: 'Message content is required.' });
+        return;
+      }
+
+      if (subject.length > 200 || message.length > MAX_MESSAGE_LENGTH) {
+        res.status(400).json({ success: false, message: `Subject must be at most 200 characters and message at most ${MAX_MESSAGE_LENGTH} characters.` });
+        return;
+      }
+
+      if (category !== undefined && category !== null && (typeof category !== 'string' || category.length > 50)) {
+        res.status(400).json({ success: false, message: 'Invalid category.' });
         return;
       }
 
@@ -136,6 +148,11 @@ export class SupportController {
 
       if (!message || typeof message !== 'string' || message.trim().length === 0) {
         res.status(400).json({ success: false, message: 'Message content is required.' });
+        return;
+      }
+
+      if (message.length > MAX_MESSAGE_LENGTH) {
+        res.status(400).json({ success: false, message: `Message must be at most ${MAX_MESSAGE_LENGTH} characters.` });
         return;
       }
 

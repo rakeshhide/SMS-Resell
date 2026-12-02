@@ -24,8 +24,8 @@ const originalLookup = dns.lookup;
   const cb = typeof options === 'function' ? options : callback;
   const opts = typeof options === 'object' && options ? options : {};
 
-  // If resolving Neon tech or external cloud databases
-  if (hostname.includes('neon.tech') || hostname.includes('aws')) {
+  // Only the Neon database host (previously any hostname containing "aws" was rerouted too)
+  if (typeof hostname === 'string' && hostname.endsWith('.neon.tech')) {
     resolver.resolve4(hostname, (err, addresses) => {
       if (!err && addresses && addresses.length > 0) {
         if (opts.all) {
@@ -45,7 +45,9 @@ const originalLookup = dns.lookup;
 export const pool = new Pool({
   connectionString,
   ssl: {
-    rejectUnauthorized: false
+    // Verify the database server certificate (prevents man-in-the-middle on the DB connection).
+    // Neon presents publicly trusted certificates; verified working against the live endpoint.
+    rejectUnauthorized: process.env.DB_SSL_INSECURE !== 'true'
   },
   max: 20, // max concurrent connections
   idleTimeoutMillis: 30000,

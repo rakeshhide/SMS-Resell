@@ -21,6 +21,20 @@ const manualAdjustmentSchema = z.object({
   reason: z.string().min(5, 'Mandatory audit reason must be at least 5 characters'),
 });
 
+/**
+ * Validates pricing tier values. A negative/zero OTP price would make every OTP *add* money to
+ * wallets, so prices must be positive. (Cutting a user's balance is done via /admin/wallet/adjust,
+ * which still accepts negative amounts.)
+ */
+function validateTierInput(input: { minTopup: number; maxTopup: number | null; otpPrice: number; gstPercentage: number }): string | null {
+  const { minTopup, maxTopup, otpPrice, gstPercentage } = input;
+  if (!Number.isFinite(minTopup) || minTopup < 0) return 'minTopup must be a number ≥ 0.';
+  if (maxTopup !== null && (!Number.isFinite(maxTopup) || maxTopup <= minTopup)) return 'maxTopup must be greater than minTopup (or empty).';
+  if (!Number.isFinite(otpPrice) || otpPrice <= 0) return 'otpPrice must be a number greater than 0.';
+  if (!Number.isFinite(gstPercentage) || gstPercentage < 0 || gstPercentage > 100) return 'gstPercentage must be between 0 and 100.';
+  return null;
+}
+
 export class AdminController {
   /**
    * Platform Overview Metrics
@@ -362,13 +376,20 @@ export class AdminController {
         return;
       }
 
-      const tier = await BillingService.createTier({
+      const tierInput = {
         minTopup: Number(minTopup),
-        maxTopup: maxTopup !== undefined && maxTopup !== null ? Number(maxTopup) : null,
+        maxTopup: maxTopup !== undefined && maxTopup !== null && maxTopup !== '' ? Number(maxTopup) : null,
         otpPrice: Number(otpPrice),
         gstPercentage: gstPercentage !== undefined ? Number(gstPercentage) : 18.00,
         isActive: isActive !== undefined ? Boolean(isActive) : true,
-      });
+      };
+      const tierError = validateTierInput(tierInput);
+      if (tierError) {
+        res.status(400).json({ success: false, message: tierError });
+        return;
+      }
+
+      const tier = await BillingService.createTier(tierInput);
 
       await pool.query(`
         INSERT INTO audit_logs (actor_id, action, target_type, target_id, reason, metadata)
@@ -390,13 +411,20 @@ export class AdminController {
       const id = req.params.id as string;
       const { minTopup, maxTopup, otpPrice, gstPercentage, isActive } = req.body;
 
-      const updated = await BillingService.updateTier(id, {
+      const tierInput = {
         minTopup: Number(minTopup),
-        maxTopup: maxTopup !== undefined && maxTopup !== null ? Number(maxTopup) : null,
+        maxTopup: maxTopup !== undefined && maxTopup !== null && maxTopup !== '' ? Number(maxTopup) : null,
         otpPrice: Number(otpPrice),
         gstPercentage: Number(gstPercentage ?? 18),
         isActive: Boolean(isActive),
-      });
+      };
+      const tierError = validateTierInput(tierInput);
+      if (tierError) {
+        res.status(400).json({ success: false, message: tierError });
+        return;
+      }
+
+      const updated = await BillingService.updateTier(id, tierInput);
 
       await pool.query(`
         INSERT INTO audit_logs (actor_id, action, target_type, target_id, reason, metadata)
@@ -470,6 +498,15 @@ export class AdminController {
   public static async updateSettings(req: AuthRequest, res: Response): Promise<void> {
     try {
       const { minTopup, defaultGst, defaultServiceFee } = req.body;
+      const isPct = (v: unknown) => Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 100;
+      if (minTopup !== undefined && !(Number.isFinite(Number(minTopup)) && Number(minTopup) >= 0)) {
+        res.status(400).json({ success: false, message: 'minTopup must be a number ≥ 0.' });
+        return;
+      }
+      if ((defaultGst !== undefined && !isPct(defaultGst)) || (defaultServiceFee !== undefined && !isPct(defaultServiceFee))) {
+        res.status(400).json({ success: false, message: 'GST and service fee must be between 0 and 100.' });
+        return;
+      }
       if (minTopup !== undefined) {
         await BillingService.updateSetting('min_topup_amount', Number(minTopup).toFixed(2));
       }

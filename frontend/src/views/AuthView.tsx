@@ -121,7 +121,7 @@ export const AuthView: React.FC<AuthViewProps> = ({
             setLoading(false);
             return;
           }
-          const res = await ApiClient.register(fullName.trim(), email.trim(), password, companyName.trim());
+          const res = await ApiClient.register(fullName.trim(), email.trim(), password, companyName.trim(), inviteToken || undefined);
           ApiClient.setToken(res.token);
           onSuccess(res.user, res.token);
         } else if (registrationMode === 'invite_only') {

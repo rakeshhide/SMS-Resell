@@ -78,29 +78,53 @@ export function verifyWebhookSignature(
   }
 }
 
-export function encryptApiKey(plainKey: string): string {
+/**
+ * API-key encryption uses its own secret (API_KEY_ENCRYPTION_KEY) so that a leaked JWT_SECRET
+ * no longer also decrypts every customer's API key.
+ *  - New ciphertexts are prefixed "v2:" and use API_KEY_ENCRYPTION_KEY (when it is configured).
+ *  - Older ciphertexts (no prefix) are still decrypted with JWT_SECRET for backward compatibility.
+ */
+const V2_PREFIX = 'v2:';
+
+function deriveKey(secret: string): Buffer {
+  return crypto.createHash('sha256').update(secret).digest();
+}
+
+function getLegacyKey(): Buffer {
   const masterSecret = process.env.JWT_SECRET;
   if (!masterSecret) {
     throw new Error('JWT_SECRET environment variable is not defined');
   }
-  const key = crypto.createHash('sha256').update(masterSecret).digest();
+  return deriveKey(masterSecret);
+}
+
+export function encryptApiKey(plainKey: string): string {
+  const dedicatedSecret = process.env.API_KEY_ENCRYPTION_KEY;
+  const key = dedicatedSecret ? deriveKey(dedicatedSecret) : getLegacyKey();
+  const prefix = dedicatedSecret ? V2_PREFIX : '';
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-  
+
   let encrypted = cipher.update(plainKey, 'utf8', 'hex');
   encrypted += cipher.final('hex');
   const tag = cipher.getAuthTag().toString('hex');
 
-  return `${iv.toString('hex')}:${tag}:${encrypted}`;
+  return `${prefix}${iv.toString('hex')}:${tag}:${encrypted}`;
 }
 
 export function decryptApiKey(encryptedData: string): string {
-  const masterSecret = process.env.JWT_SECRET;
-  if (!masterSecret) {
-    throw new Error('JWT_SECRET environment variable is not defined');
+  let key: Buffer;
+  if (encryptedData.startsWith(V2_PREFIX)) {
+    const dedicatedSecret = process.env.API_KEY_ENCRYPTION_KEY;
+    if (!dedicatedSecret) {
+      throw new Error('API_KEY_ENCRYPTION_KEY environment variable is not defined');
+    }
+    key = deriveKey(dedicatedSecret);
+    encryptedData = encryptedData.slice(V2_PREFIX.length);
+  } else {
+    key = getLegacyKey();
   }
-  const key = crypto.createHash('sha256').update(masterSecret).digest();
-  
+
   const [ivHex, tagHex, cipherHex] = encryptedData.split(':');
   if (!ivHex || !tagHex || !cipherHex) {
     throw new Error('Invalid encrypted API key format');

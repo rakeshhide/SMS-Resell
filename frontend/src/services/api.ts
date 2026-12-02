@@ -66,10 +66,10 @@ export class ApiClient {
     });
   }
 
-  public static register(fullName: string, email: string, password: string, companyName?: string) {
+  public static register(fullName: string, email: string, password: string, companyName?: string, inviteToken?: string) {
     return this.request<{ success: boolean; token: string; user: any }>('/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ fullName, email, password, companyName }),
+      body: JSON.stringify({ fullName, email, password, companyName, ...(inviteToken ? { inviteToken } : {}) }),
     });
   }
 

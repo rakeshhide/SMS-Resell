@@ -204,17 +204,28 @@ export class WalletService {
     creditAmount: number,
     paymentId: string,
     orderId: string,
-    description: string
+    description: string,
+    razorpaySignature?: string
   ): Promise<{ success: boolean; balanceAfter: number; applicableRate: number }> {
     const client: PoolClient = await pool.connect();
     try {
       await client.query('BEGIN');
 
-      // Idempotency check: has this payment ID or order already been credited?
+      // Serialize all crediting attempts for this order (verify-payment + webhook + retries)
+      // by locking the payment row FIRST. A concurrent attempt waits here, and once it gets
+      // the lock its idempotency check below sees the committed ledger entry.
+      await client.query(
+        'SELECT id FROM payments WHERE razorpay_order_id = $1 FOR UPDATE',
+        [orderId]
+      );
+
+      // Idempotency check (runs after the lock): has this payment ID or order already been credited?
       const existingTx = await client.query(`
-        SELECT id FROM wallet_transactions 
-        WHERE payment_id = $1 OR (reference_id = $1 AND reference_type = 'PAYMENT')
-      `, [paymentId]);
+        SELECT id FROM wallet_transactions
+        WHERE payment_id = $1
+           OR (reference_id = $1 AND reference_type = 'PAYMENT')
+           OR (razorpay_order_id = $2 AND type = 'TOPUP')
+      `, [paymentId, orderId]);
 
       if (existingTx.rowCount && existingTx.rowCount > 0) {
         await client.query('ROLLBACK');
@@ -270,6 +281,16 @@ export class WalletService {
           applicable_rate, payment_id, razorpay_order_id, reference_type, reference_id, status, description
         ) VALUES ($1, $2, 'TOPUP', $3, $4, $5, $6, $7, $8, 'PAYMENT', $7, 'COMPLETED', $9)
       `, [walletId, userId, creditAmount, balanceBefore, balanceAfter, newOtpRate, paymentId, orderId, description]);
+
+      // Mark the payment SUCCESS in the same transaction as the credit, so status and ledger can't diverge.
+      await client.query(`
+        UPDATE payments
+        SET razorpay_payment_id = $1,
+            razorpay_signature = COALESCE($2, razorpay_signature),
+            status = 'SUCCESS',
+            updated_at = NOW()
+        WHERE razorpay_order_id = $3
+      `, [paymentId, razorpaySignature || null, orderId]);
 
       await client.query('COMMIT');
 

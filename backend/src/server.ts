@@ -25,24 +25,18 @@ if (!process.env.JWT_SECRET) {
 const app = express();
 const PORT = process.env.PORT || 5000;
 
+// Behind Vercel's proxy: trust exactly one hop so req.ip is the real client IP
+// (required for per-client rate limiting; otherwise every user shares one bucket).
+app.set('trust proxy', 1);
+
 // Security Middleware
 app.use(helmet());
 app.use(cors({
-  origin: (origin, callback) => {
-    // Allow non-browser requests (e.g. mobile apps, Razorpay server-to-server webhooks, curl)
-    if (!origin) return callback(null, true);
-    // Allow localhost or any vercel.app preview/production deployment or specified FRONTEND_URL
-    if (
-      origin.includes('localhost') ||
-      origin.includes('127.0.0.1') ||
-      origin.endsWith('.vercel.app') ||
-      (process.env.FRONTEND_URL && origin === process.env.FRONTEND_URL)
-    ) {
-      return callback(null, true);
-    }
-    return callback(null, true);
-  },
-  credentials: true,
+  // The OTP API is a public developer API, so any origin may call it.
+  // Auth is a Bearer header (never cookies), so credentialed CORS is disabled:
+  // browsers will not attach cookies/credentials to cross-origin requests.
+  origin: true,
+  credentials: false,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Razorpay-Signature', 'x-razorpay-signature']
 }));
@@ -58,16 +52,26 @@ app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // Unrestricted high-volume throughput for OTP Developer APIs (No 15-minute / 1000 request throttling)
 
-// Specific Auth Brute Force Protection
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 3000, // 3000 login/register attempts per 15 min
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { success: false, error_code: 'AUTH_THROTTLED', message: 'Too many authentication attempts. Please try again later.' }
-});
-app.use('/api/v1/auth/login', authLimiter);
-app.use('/api/v1/auth/register', authLimiter);
+// Brute-force / abuse protection for account endpoints (per client IP).
+// Note: on serverless the store is per-instance, so these are best-effort ceilings.
+function makeLimiter(windowMinutes: number, max: number, skipSuccessfulRequests = false) {
+  return rateLimit({
+    windowMs: windowMinutes * 60 * 1000,
+    limit: max,
+    skipSuccessfulRequests,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, error_code: 'AUTH_THROTTLED', message: 'Too many attempts. Please try again later.' }
+  });
+}
+app.use('/api/v1/auth/login', makeLimiter(15, 20, true));           // failed logins only
+app.use('/api/v1/auth/register', makeLimiter(60, 10));
+app.use('/api/v1/auth/forgot-password', makeLimiter(15, 5));
+app.use('/api/v1/auth/reset-password', makeLimiter(15, 20));
+app.use('/api/v1/auth/verify-reset-token', makeLimiter(15, 30));
+app.use('/api/v1/auth/invite-request', makeLimiter(60, 5));
+app.use('/api/v1/auth/invite-verify', makeLimiter(15, 30));
+app.use('/api/v1/api-keys/:id/reveal', makeLimiter(15, 10));        // password re-check
 
 // Health check endpoint
 app.get('/health', async (req: Request, res: Response) => {
@@ -77,14 +81,13 @@ app.get('/health', async (req: Request, res: Response) => {
       status: 'UP',
       uptime: process.uptime(),
       timestamp: new Date().toISOString(),
-      database: dbTest.rowCount === 1 ? 'CONNECTED' : 'DEGRADED',
-      environment: process.env.NODE_ENV || 'development'
+      database: dbTest.rowCount === 1 ? 'CONNECTED' : 'DEGRADED'
     });
   } catch (err: any) {
+    console.error('[HEALTH] Database check failed:', err.message);
     res.status(503).json({
       status: 'DOWN',
-      database: 'UNREACHABLE',
-      error: err.message
+      database: 'UNREACHABLE'
     });
   }
 });
@@ -104,19 +107,25 @@ app.get('/api/v1/pricing', async (req: Request, res: Response) => {
   }
 });
 
-// Automated Cron / External Webhook Check for Fast2SMS Carrier Balance
+// Automated Vercel Cron: Fast2SMS carrier balance check (internal job, not part of the public OTP API).
+// When CRON_SECRET is set in the environment, Vercel Cron sends `Authorization: Bearer <CRON_SECRET>`
+// automatically and every other caller is rejected. The email throttle can no longer be bypassed
+// from here (admins can still force a check via POST /api/v1/admin/check-fast2sms-float).
 app.get('/api/v1/cron/check-balance', async (req: Request, res: Response) => {
+  const cronSecret = process.env.CRON_SECRET;
+  if (cronSecret && req.headers.authorization !== `Bearer ${cronSecret}`) {
+    res.status(401).json({ success: false, message: 'Unauthorized' });
+    return;
+  }
   try {
-    const force = req.query.force === 'true';
-    const result = await Fast2smsBalanceChecker.checkFloatAndAlert(pool, force);
+    await Fast2smsBalanceChecker.checkFloatAndAlert(pool, false);
     res.json({
       success: true,
-      timestamp: new Date().toISOString(),
-      result
+      timestamp: new Date().toISOString()
     });
   } catch (err: any) {
     console.error('[CRON] Fast2SMS balance check error:', err.message);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(500).json({ success: false, message: 'Balance check failed.' });
   }
 });
 

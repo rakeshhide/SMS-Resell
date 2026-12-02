@@ -99,11 +99,13 @@ export class Fast2SMSProvider implements SMSProvider {
         };
       }
 
+      // Log the raw carrier text server-side; don't expose upstream provider details to API customers.
+      console.error('[SMS_GATEWAY] Provider rejected message:', rawMsg);
       return {
         success: false,
         providerRefId: refId,
         statusCode: 'PROVIDER_REJECTED',
-        message: rawMsg || 'Gateway processed message reject',
+        message: 'Carrier rejected the message. Please try again later.',
         rawResponse: data
       };
     } catch (error: any) {
@@ -126,7 +128,9 @@ export class Fast2SMSProvider implements SMSProvider {
             deficit: 0,
             totalAccountOtps: 0,
             reason: 'DISPATCH_REJECTED',
-            force: true,
+            // Throttled (max 1 email / 15 min). With force=true, every failed OTP call during an
+            // outage sent a separate email, which any API caller could use to flood the admin inbox.
+            force: false,
           });
         } catch (alertErr: any) {
           console.error('[SMS_GATEWAY] Failed to dispatch 416 balance alert email:', alertErr.message);
@@ -170,7 +174,7 @@ export class Fast2SMSProvider implements SMSProvider {
         success: false,
         providerRefId: `ERR_${Date.now()}`,
         statusCode: 'GATEWAY_ERROR',
-        message: typeof statusText === 'string' ? statusText : JSON.stringify(statusText),
+        message: 'Upstream delivery route error. Please try again later.',
         rawResponse: {
           error: error.message,
           code: error.code,

@@ -54,3 +54,8 @@ Thumbs.db
 .turbo/
 .cache/
 *.tsbuildinfo
+
+# Database backups (contain live customer data: password hashes, encrypted API keys, payments)
+db-backups/
+*.restore.sql
+db-backup-*.json

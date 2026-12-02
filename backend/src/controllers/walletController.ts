@@ -262,7 +262,7 @@ export class WalletController {
 
       if (!isValidSignature) {
         await pool.query(
-          "UPDATE payments SET status = 'FAILED', updated_at = NOW() WHERE id = $1",
+          "UPDATE payments SET status = 'FAILED', updated_at = NOW() WHERE id = $1 AND status <> 'SUCCESS'",
           [payment.id]
         );
         res.status(400).json({
@@ -272,14 +272,8 @@ export class WalletController {
         return;
       }
 
-      // Mark payment SUCCESS in database
-      await pool.query(`
-        UPDATE payments
-        SET razorpay_payment_id = $1, razorpay_signature = $2, status = 'SUCCESS', updated_at = NOW()
-        WHERE id = $3
-      `, [razorpayPaymentId, razorpaySignature, payment.id]);
-
-      // Credit wallet atomically with immutable ledger
+      // Credit wallet atomically with immutable ledger. creditWalletFromPayment locks the payment row,
+      // checks idempotency and marks the payment SUCCESS in one transaction (prevents double credit).
       const creditAmount = payment.credit_amount ? parseFloat(payment.credit_amount) : parseFloat(payment.amount);
       const totalPaid = parseFloat(payment.amount);
       const gstAmount = payment.gst_amount ? parseFloat(payment.gst_amount) : Number((creditAmount * 0.18).toFixed(2));
@@ -290,7 +284,8 @@ export class WalletController {
         creditAmount,
         razorpayPaymentId,
         razorpayOrderId,
-        `Wallet top-up: ₹${creditAmount.toFixed(2)} (Total paid: ₹${totalPaid.toFixed(2)} including 18% GST ₹${gstAmount.toFixed(2)} & 3% service fee ₹${serviceFee.toFixed(2)})`
+        `Wallet top-up: ₹${creditAmount.toFixed(2)} (Total paid: ₹${totalPaid.toFixed(2)} including 18% GST ₹${gstAmount.toFixed(2)} & 3% service fee ₹${serviceFee.toFixed(2)})`,
+        razorpaySignature
       );
 
       res.json({
@@ -356,12 +351,7 @@ export class WalletController {
             const gstAmount = payment.gst_amount ? parseFloat(payment.gst_amount) : Number((creditAmount * 0.18).toFixed(2));
             const serviceFee = payment.service_fee_amount ? parseFloat(payment.service_fee_amount) : Number((creditAmount * 0.03).toFixed(2));
 
-            await pool.query(`
-              UPDATE payments 
-              SET razorpay_payment_id = $1, status = 'SUCCESS', updated_at = NOW()
-              WHERE id = $2
-            `, [paymentId, payment.id]);
-
+            // Status is set to SUCCESS inside creditWalletFromPayment's transaction (idempotent).
             await WalletService.creditWalletFromPayment(
               userId,
               creditAmount,

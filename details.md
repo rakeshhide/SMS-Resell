@@ -246,8 +246,8 @@ The platform operates on a volume-based discount model where top-up amounts unlo
 
 ### 6. API Key Management (`ApiKeysView.tsx`)
 - Create new API keys with custom labels and per-minute rate limits (10 to 600 req/min).
-- Secure key generation: Raw secret key (`sk_live_...`) is generated with high entropy and presented strictly once at creation time.
-- SHA-256 hash storage: Secret keys are never stored in plain text.
+- Secure key generation: Raw secret key (`sk_live_...`) is generated with high entropy and shown at creation time; it can be revealed again later only after re-entering the account password.
+- Key storage: a SHA-256 hash is used for authentication lookups, plus an AES-256-GCM encrypted copy (key `API_KEY_ENCRYPTION_KEY`) for password-verified reveal. Secret keys are never stored in plain text.
 - Key prefix visibility (`sk_live_xxxx...`) for identification and audits.
 - Instant permanent key revocation button.
 
